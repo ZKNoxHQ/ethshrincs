@@ -9,7 +9,9 @@ key. This repo provides:
   [kohaku](https://github.com/ethereum/kohaku/tree/master/packages/pq-account) hybrid accounts;
 * Foundry [tests](./test) on signatures produced by the reference implementation of the specification and by
   [noble-post-quantum](https://github.com/paulmillr/noble-post-quantum);
-* [tools](./tools) to regenerate the vectors and to cross-check the contract against both signers.
+* [tools](./tools) to regenerate the vectors and to cross-check the contract against both signers;
+* **ETHSHRINCS**, a [second verifier](./src/ZKNOX_ethshrincs.sol): SHRINCS with Keccak-256 in place of
+  SHA-256, about 2.5 times cheaper on chain and free of external calls (see [below](#ethshrincs-keccak-256)).
 
 **This is an experimental work, not audited: DO NOT USE IN PRODUCTION, LOSS OF FUND WILL OCCUR.**
 
@@ -99,7 +101,7 @@ The repo needs [Foundry](https://getfoundry.sh) and has no dependency, neither f
     FOUNDRY_PROFILE=ir forge test        # via-IR build
     ```
 
-32 tests pass with both profiles (forge 1.5.1, solc 0.8.28 and 0.8.30). They accept 16 signatures of the
+32 SHRINCS tests (45 with ETHSHRINCS since 0.3.0) pass with both profiles (forge 1.5.1, solc 0.8.28 and 0.8.30). They accept 16 signatures of the
 reference implementation and 8 signatures of noble-post-quantum, and reject modified signatures, messages,
 contexts and keys.
 
@@ -124,6 +126,38 @@ About three quarters of the execution gas is the cost of the SHA-256 precompile 
 call, plus 60 and 12 per word): 51,116 at leaf depth 1 and 312,640 for the cheapest stateless signature. A
 chain step costs 237 gas, 208 of them for the call. The via-IR build costs 3 to 5% more: the default profile
 is the one to deploy. [DECISIONS.md](./DECISIONS.md) lists the optimizations and their measured effect.
+
+## ETHSHRINCS (KECCAK-256)
+
+ETHSHRINCS is SHRINCS (draft BIP v0.2.0) with every SHA-256 replaced by Keccak-256. Same parameters, same
+addresses, same sizes: 48-byte public key, stateful signatures of 548 + 16(p - 1) bytes, stateless signatures
+of 5777 bytes. Only the hashes differ ([ADR-010](./DECISIONS.md)):
+
+* `T(pk_seed, ADRS, M) = Keccak-256(pk_seed || ADRS || M)[:16]`, without the 48-byte pad of SHRINCS;
+* `H_msg` and the grinding hash: the SHRINCS inputs, hashed with Keccak-256;
+* `PRF_msg`: HMAC-Keccak-256.
+
+A SHRINCS signature is not an ETHSHRINCS signature and conversely. Signer: the ETHSHRINCS fork of
+noble-post-quantum (branch `ethshrincs`, file `src/ethshrincs.ts`, export `ethshrincs` with the same API as
+`shrincs`).
+
+Gas of the call to `verify(bytes,bytes32,bytes)`, `forge test -vvvv --match-contract EthShrincsGasTest`
+(solc 0.8.30, default profile, 32-byte messages):
+
+| Signature | SHRINCS (SHA-256) | ETHSHRINCS (Keccak-256) |
+|:--|--:|--:|
+| stateful, leaf depth 1 | 68,048 | 29,657 |
+| stateful, UXMSS counter 100 | | 47,461 |
+| stateful, UXMSS counter 255 | | 78,923 |
+| stateless | 421,486 | 171,338 |
+
+The verifier has no external call: it can run in an EIP-8141 PROOF frame as it is. Vectors:
+```bash
+git clone -b ethshrincs <fork of noble-post-quantum>   # 1208-shrincs + src/ethshrincs.ts
+(cd noble-post-quantum && npm ci --ignore-scripts)
+node --no-warnings tools/ethshrincs_vectors.mjs noble-post-quantum
+forge test --match-path test/ZKNOX_ethshrincs.t.sol
+```
 
 ## CHECKS
 
@@ -183,9 +217,12 @@ implementation of the specification and noble-post-quantum (branch `1208-shrincs
 | Path | Content |
 |:--|:--|
 | `src/ZKNOX_shrincs.sol` | `ZKNOX_shrincs_core` (library, verification) and `ZKNOX_shrincs` (deployable verifier) |
+| `src/ZKNOX_ethshrincs.sol` | `ZKNOX_ethshrincs_core` and `ZKNOX_ethshrincs`: the Keccak-256 variant |
 | `src/IVerifier.sol` | `ISigVerifier`, copied from [ZKNoxHQ/InterfaceVerifier](https://github.com/ZKNOXHQ/InterfaceVerifier) |
 | `test/ZKNOX_shrincs.t.sol` | tests on the vectors of the reference implementation |
 | `test/ZKNOX_shrincs_noble.t.sol` | tests on signatures produced by noble-post-quantum |
+| `test/ZKNOX_ethshrincs.t.sol` | tests of ETHSHRINCS on signatures of the noble fork, cross rejection, gas |
+| `tools/ethshrincs_vectors.mjs` | signs with the ETHSHRINCS fork of noble-post-quantum |
 | `test/vectors/` | the vectors, as JSON and as Solidity libraries |
 | `tools/gen_vectors.py` | regenerates the reference vectors from a clone of shrincs-bip |
 | `tools/noble_vectors.mjs` | signs with noble-post-quantum: vectors and fuzz set |

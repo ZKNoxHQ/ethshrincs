@@ -1,5 +1,19 @@
 # Versions
 
+## 0.3.0 (2026-12-16)
+
+ETHSHRINCS: a second verifier, SHRINCS with Keccak-256 in place of SHA-256. `ZKNOX_shrincs` is unchanged.
+
+- `src/ZKNOX_ethshrincs.sol`: `ZKNOX_ethshrincs_core` and `ZKNOX_ethshrincs`, same interface as `ZKNOX_shrincs`
+  (`setKey`, `verify`, `shrincsVerify`), same sizes (48-byte key, 548 + 16(p-1) and 5777-byte signatures). The
+  hashes use the `KECCAK256` opcode, no precompile call: the contract makes no external call at all, so it also
+  runs where calls are forbidden (EIP-8141 PROOF frames).
+- About 2.5 times cheaper than SHA-256: 29,657 gas at leaf depth 1 (68,048 for SHRINCS in the same test),
+  171,338 for a stateless signature (421,486).
+- `tools/ethshrincs_vectors.mjs` and `test/ZKNOX_ethshrincs.t.sol`: 8 vectors signed by the ETHSHRINCS fork of
+  noble-post-quantum, rejection of modified inputs, cross rejection between the two variants. 45 tests pass.
+- ADR-010 in DECISIONS.md.
+
 ## 0.2.2 (2026-12-12)
 
 Repository files. No change to the contract, the tests or the tools since 0.2.0.
