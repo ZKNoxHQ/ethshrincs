@@ -105,3 +105,27 @@ optimizer switched off, all within 0.1% of the default.
 
 Not done: unrolling the loop over the 35 chains would save an estimated 1.5% for about 9 KB of code;
 dispatching a chain with a jump table needs computed jumps, which Solidity's inline assembly does not have.
+
+## ADR-010: ETHSHRINCS, the Keccak-256 variant
+
+SHRINCS fixes SHA-256 (truncated to n = 16 bytes) for every hash. On Ethereum SHA-256 is a precompile call
+(about 208 gas per chain step), Keccak-256 is an opcode (30 + 6 per word, no call). ETHSHRINCS keeps every
+structure, address and size of the draft BIP v0.2.0 and changes only the hash:
+
+* tweaked hash: `T(pk_seed, ADRS, M) = Keccak-256(pk_seed || ADRS || M)[:16]`. The 48-byte zero pad of SHRINCS
+  fills the SHA-256 block so the pk_seed midstate can be reused; Keccak has no such midstate, so the pad is
+  dropped;
+* `H_msg`, the grinding hash and the leaf hashes: the same inputs, Keccak-256 in place of SHA-256;
+* `PRF_msg`: HMAC with Keccak-256 (block of 136 bytes), same keys and inputs.
+
+The two variants are separate schemes: a key or a signature of one is never valid for the other (tested).
+
+Layout in the contract: pk_seed (16 bytes) is stored 16 bytes before the address (22 bytes), at the end of the
+word that precedes it. Each address word written with `mstore` also carries the last 10 bytes of pk_seed in its
+top 80 bits, so a hash is one `mstore` of the address, one `keccak256` over `pk_seed || ADRS || M`, and one
+`mstore` of the result. The code of `ZKNOX_shrincs` is kept otherwise (straight-line chain blocks, address
+carried across chains, ADR-009), with `staticcall(gas(), 2, ...)` replaced by `keccak256`.
+
+The runtime has no `CALL`, `STATICCALL`, `DELEGATECALL`, `EXTCODE*` or storage access: it is a pure function of
+its calldata, which EIP-8141 PROOF frames require. Signer: ETHSHRINCS fork of noble-post-quantum
+(`src/ethshrincs.ts`, branch `ethshrincs` on top of `1208-shrincs` @666468b).
